@@ -1,0 +1,18 @@
+[
+  {
+    "name": "add_shopping_item",
+    "description": "Add a shopping product. item is only the product name. quantity is the number. unit must be exactly one of: kg, grams, litres, ml, pieces.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "item": {"type": "string"},
+        "quantity": {"type": "number"},
+        "unit": {
+          "type": "string",
+          "enum": ["kg", "grams", "litres", "ml", "pieces"]
+        }
+      },
+      "required": ["item", "quantity", "unit"]
+    }
+  }
+]

@@ -1,0 +1,13 @@
+*.db
+*.sqlite
+*.sqlite3
+*.key
+.env
+.env.*
+__pycache__/
+*.pyc
+*.backup
+*_backup*
+*_before_*
+models/
+android-arm64/
