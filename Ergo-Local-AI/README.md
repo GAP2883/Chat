@@ -1,243 +1,436 @@
-🌵 Ergo — Local AI Assistant for Android
+# 🌵 Ergo — Local AI Assistant for Android
 
-Ergo is a dual-mode AI assistant designed to run locally on Android using Termux.
+Ergo is a local-first AI assistant designed to run on Android using Termux. It provides a mobile-friendly interface for AI conversations, offline language-model support, conversation history, and shopping-list management.
 
-It supports online AI through OpenRouter and offline AI through Qwen, with automatic fallback when the online service is unavailable.
+The project is designed to keep core services on the Android device while allowing optional online AI services.
 
-It also includes shopping-list management powered by Cactus and persistent conversation history using SQLite.
+## Features
 
-✨ Features
+- **Offline AI:** Run Qwen 2.5 0.5B locally using llama.cpp.
+- **Online AI:** Optional OpenRouter integration.
+- **Automatic fallback:** Use local Qwen when online AI is unavailable.
+- **Conversation history:** Store conversations in SQLite.
+- **Shopping lists:** Manage shopping items locally.
+- **Optional Cactus integration:** Additional natural-language tool processing.
+- **Mobile interface:** Access Ergo using Chrome.
+- **Voice input:** Supported browser speech-recognition functionality.
+- **Service management:** Start, stop, inspect and diagnose services using Termux commands.
+- **Data preservation:** Installer backups and rollback protection.
 
-- AI conversations: Ask questions and receive natural-language responses.
-- Online AI: Connect to OpenRouter.
-- Offline AI: Run Qwen locally without an internet connection.
-- Automatic fallback: Switch to local Qwen when the online provider fails.
-- Shopping list: Add and manage shopping items using Cactus.
-- Chat history: Store conversations in SQLite.
-- Mobile interface: Use the assistant through Chrome on Android.
-- Voice input: Use supported browser speech recognition.
+## 1. Beginner installation guide
 
-🏗️ Architecture
-
-Component| Purpose| Local port
-Python backend| API and application logic| 8000
-Qwen / llama.cpp| Offline conversational AI| 8081
-Cactus| Shopping-list tool processing| 8080
-SQLite| Persistent chat and shopping data| —
-OpenRouter| Online AI provider| Internet
-
-AI operating modes
-
-Online
-
-- Uses OpenRouter.
-- Requires an internet connection and a valid API key.
-
-Offline
-
-- Uses the locally installed Qwen model.
-- Does not require internet after setup and model downloads.
-
-Auto
-
-- Tries OpenRouter first.
-- Automatically falls back to Qwen when the online request fails.
-
-Shopping-list commands use the local Cactus engine.
-
-📱 Requirements
+### Requirements
 
 - Android phone with ARM64 support.
-- Termux.
-- Python 3.
-- Git.
-- llama.cpp with "llama-server".
-- Cactus Android ARM64 executable.
-- Qwen 2.5 0.5B Instruct GGUF model.
-- Cactus Needle 3 model.
-- OpenRouter API key for online mode.
+- Termux installed.
+- Internet connection for initial setup and model downloads.
+- Sufficient free storage for the application and AI model.
+- A supported Android version and compatible Termux packages.
 
-Models and executables must be obtained separately; they are not included in this source-code repository.
+Use a trusted Termux distribution source. Do not download Termux APKs from unknown websites.
 
-📂 Project structure
+### Step 1 — Prepare Termux
 
-Ergo-Local-AI/
-├── .gitignore
-├── README.md
-├── tools.json
-└── webapp/
-    ├── server_v4.py
-    └── upgrade_v4.py
+Open Termux and update packages:
 
-The Android runtime files and models are kept separately on the device.
-
-⚙️ Installation and setup
-
-1. Install Termux
-
-Install Termux from a trusted distribution source and open it.
-
-Update packages:
-
+```bash
 pkg update && pkg upgrade -y
-pkg install -y python git
+```
 
-2. Prepare the project
+Install Git:
+
+```bash
+pkg install git -y
+```
+
+### Step 2 — Download the project
 
 Clone the GitHub repository:
 
+```bash
 git clone https://github.com/GAP2883/Chat.git
+```
 
-Enter the project directory:
+Enter the Ergo project directory:
 
+```bash
 cd Chat/Ergo-Local-AI
+```
 
-The Python backend is located in:
+The installer is located at:
 
-webapp/server_v4.py
+```text
+installer/install.sh
+```
 
-3. Configure OpenRouter
+### Step 3 — Check the installer
 
-Create a private configuration directory:
+Run the safe validation mode:
 
-mkdir -p ~/.config/local-ai-assistant
+```bash
+bash installer/install.sh --check
+```
 
-Enter your API key securely:
+This checks the device architecture, required tools, installer scripts and application source.
 
-python -c 'import getpass,pathlib; k=getpass.getpass("OpenRouter API key: ").strip(); p=pathlib.Path.home()/".config/local-ai-assistant/openrouter.key"; p.parent.mkdir(parents=True,exist_ok=True); p.write_text(k); p.chmod(0o600); print("API key saved securely")'
+The check mode does not install application files or modify existing user data.
 
-Never upload your API key to GitHub or share it publicly.
+### Step 4 — Install Ergo
 
-4. Start the Qwen offline engine
+When ready, run:
 
-In a separate Termux session:
+```bash
+bash installer/install.sh --install
+```
 
-llama-server \
--m ~/cactus-android/models/qwen2.5-0.5b-instruct-q4_k_m.gguf \
--c 1024 \
--t 2 \
---host 127.0.0.1 \
---port 8081
+The installer:
 
-5. Start the Cactus engine
+- Checks device compatibility.
+- Installs required Termux packages.
+- Creates the application directories.
+- Backs up existing application files and service commands.
+- Installs the Ergo backend and service-management scripts.
+- Validates the installed Python source.
+- Provides rollback protection if installation fails after the backup stage.
 
-In another Termux session:
+If an existing service is responding on a required port, installation stops rather than overwriting an active service.
 
-~/cactus-android/android-arm64/cactus \
---model ~/cactus-android/android-arm64/needle3.cact \
---tools ~/cactus-android/tools.json \
---serve --port 8080
+Do not stop an existing working installation until you are ready to migrate it.
 
-6. Start Ergo
+### Step 5 — Download the Qwen model
 
-In another Termux session:
+After installation, download the model separately:
 
-cd ~/Chat/Ergo-Local-AI/webapp
-python server_v4.py
+```bash
+ergo-download-qwen
+```
 
-Open Chrome on your Android device:
+The downloader checks the model's SHA-256 checksum before accepting it.
 
+Model location:
+
+```text
+~/cactus-android/models/qwen2.5-0.5b-instruct-q4_k_m.gguf
+```
+
+The model is not bundled with the source repository.
+
+An internet connection is required for the initial model download. Once downloaded, local Qwen inference can work without internet access.
+
+### Step 6 — Start Ergo
+
+Run:
+
+```bash
+ergo-start
+```
+
+When both services are ready, open Chrome:
+
+```text
 http://127.0.0.1:8000
+```
 
-Keep the three Termux server sessions running while using Ergo.
+### Step 7 — Check service status
 
-Note: These commands assume the models and executables have already been installed in the specified local paths.
+```bash
+ergo-status
+```
 
-🛒 Shopping-list examples
+### Step 8 — Stop services
 
-Try these commands:
+```bash
+ergo-stop
+```
 
-Add 5 bananas to my shopping list.
+Use these commands rather than manually killing processes.
 
-Add 2 kg potatoes to my shopping list.
+## 2. Application architecture
 
-Add 1 litre milk to my shopping list.
+| Component | Purpose | Port |
+|---|---|---:|
+| Ergo Python backend | Application and API | 8000 |
+| Qwen / llama.cpp | Offline AI inference | 8081 |
+| Cactus | Optional tool processing | 8080 |
+| SQLite | Persistent application data | — |
+| OpenRouter | Optional online AI | Internet |
 
-Cactus processes shopping-list requests locally and stores the results in SQLite.
+The Ergo backend and Qwen are the core services for local AI conversations.
 
-🔒 Privacy and security
+Cactus and OpenRouter are optional integrations.
 
-Ergo uses a local SQLite database for chat and shopping data.
+## 3. AI operating modes
 
-The following files should never be uploaded to GitHub:
+### Offline mode
 
-- OpenRouter API keys.
-- SQLite databases containing personal conversations.
-- Private backups.
-- Large AI model files.
-- Temporary Python files.
+Uses the locally installed Qwen model through llama.cpp.
 
-The ".gitignore" file helps prevent accidental uploads.
+After installation and model download, local inference does not require an internet connection.
 
-📴 Offline operation
+### Online mode
 
-After downloading all required dependencies and models, Ergo can run without an internet connection using Qwen and Cactus.
+Uses OpenRouter and requires internet access and a valid API key.
 
-OpenRouter requires internet access.
+Create the configuration directory:
 
-Browser voice recognition may also require an internet connection or supported speech-recognition services.
+```bash
+mkdir -p ~/.config/local-ai-assistant
+```
 
-🧰 Troubleshooting
+Save your API key securely:
 
-Port 8000 already in use
+```bash
+python -c 'import getpass,pathlib; k=getpass.getpass("OpenRouter API key: ").strip(); p=pathlib.Path.home()/".config/local-ai-assistant/openrouter.key"; p.parent.mkdir(parents=True,exist_ok=True); p.write_text(k); p.chmod(0o600); print("API key saved securely")'
+```
 
-Check whether another Ergo backend is running:
+Never upload your API key to GitHub.
 
-pgrep -af server_v4.py
+### Automatic mode
 
-Stop the existing backend if necessary:
+Attempts online AI and can fall back to local Qwen when the online request fails.
 
-pkill -f '[s]erver_v4.py'
+The local Qwen model must already be installed and running for offline fallback.
 
-Then restart:
+## 4. Optional integrations
 
-python server_v4.py
+### Cactus shopping integration
 
-Qwen is not responding
+Cactus provides additional natural-language tool processing.
 
-Check the local endpoint:
+Cactus is optional and is not required for the core Ergo backend or direct local Qwen conversations.
 
-curl http://127.0.0.1:8081/health
+Its executable and Needle model must be installed separately before using features that depend on its service.
 
-Make sure the Qwen server is running.
+Cactus service port: `8080`.
 
-Cactus is not responding
+### Image generation
+
+Image-generation integrations may require separate credentials, models or engines.
+
+They are not part of the basic Ergo installation and should be configured independently.
+
+### OpenRouter
+
+Online AI is optional. Ergo can be used with local Qwen without an OpenRouter API key.
+
+## 5. Data storage and preservation
+
+The main application directories are:
+
+| Data | Location |
+|---|---|
+| Application files | `~/cactus-android/webapp/` |
+| Conversation database | `~/cactus-android/webapp/assistant.db` |
+| Generated images | `~/cactus-android/webapp/generated_images/` |
+| AI models | `~/cactus-android/models/` |
+| Tool configuration | `~/cactus-android/tools.json` |
+| Private configuration | `~/.config/local-ai-assistant/` |
+| Backups | `~/cactus-android/backups/` |
+| Service logs | `~/cactus-android/logs/` |
+
+The installer is designed to preserve existing databases, generated images, models and private configuration.
+
+Before changing an existing installation, keep an additional independent backup of important personal data.
+
+## 6. Backup and rollback
+
+During installation, Ergo creates a timestamped code backup.
+
+If installation fails after the rollback protection is activated, the installer attempts to:
+
+- Restore previously backed-up application files.
+- Restore previous service commands.
+- Remove newly created replacement files.
+- Preserve the original installation failure exit code.
+
+Rollback protects the files managed by the installer. It is not a substitute for a complete device backup.
+
+Do not manually delete backup directories until you have verified the installation.
+
+## 7. Developer information
+
+### Project structure
+
+```text
+Ergo-Local-AI/
+├── README.md
+├── .gitignore
+├── tools.json
+├── installer/
+│   ├── install.sh
+│   ├── ergo-start
+│   ├── ergo-stop
+│   ├── ergo-status
+│   ├── ergo-doctor
+│   └── download-qwen-model.sh
+└── webapp/
+    ├── server_v5.py
+    └── needle_actions.py
+```
+
+### Installer validation
+
+From the `Ergo-Local-AI` directory:
+
+```bash
+bash installer/install.sh --check
+```
+
+Validate shell scripts:
+
+```bash
+for file in installer/*.sh installer/ergo-start installer/ergo-stop installer/ergo-status installer/ergo-doctor; do
+    bash -n "$file" || exit 1
+done
+```
+
+Validate Python syntax:
+
+```bash
+python -m py_compile webapp/server_v5.py webapp/needle_actions.py
+```
+
+Remove generated bytecode directories before preparing a clean source package if necessary.
+
+### Service management
+
+| Command | Function |
+|---|---|
+| `ergo-start` | Start Ergo and Qwen services |
+| `ergo-stop` | Stop managed services |
+| `ergo-status` | Display service status |
+| `ergo-doctor` | Run diagnostic checks |
+| `ergo-download-qwen` | Download and verify the Qwen model |
+
+### Important development rule
+
+Test changes on a development installation before upgrading a working device.
+
+Do not run the installer over active services. Follow the port checks and migration instructions.
+
+## 8. Troubleshooting
+
+### Installer reports an unsupported architecture
 
 Check:
 
-curl http://127.0.0.1:8080/
+```bash
+uname -m
+```
 
-Make sure the Cactus server is running.
+The supported architecture for this installer is:
 
-OpenRouter is not responding
+```text
+aarch64
+```
+
+### Installer reports a port conflict
+
+Check service status:
+
+```bash
+ergo-status
+```
+
+The installer intentionally refuses to overwrite an active service on its required ports.
+
+Only stop existing services when you are ready to perform the installation.
+
+### Qwen is not responding
+
+Check:
+
+```bash
+ergo-doctor
+```
+
+Confirm that the model exists:
+
+```bash
+ls -lh ~/cactus-android/models/
+```
+
+Check the Qwen endpoint:
+
+```bash
+curl http://127.0.0.1:8081/health
+```
+
+The model must be downloaded before local inference can work.
+
+### Ergo is not responding
+
+Check:
+
+```bash
+ergo-status
+```
+
+Check the local backend:
+
+```bash
+curl http://127.0.0.1:8000/
+```
+
+Review logs:
+
+```bash
+ls -lh ~/cactus-android/logs/
+```
+
+### OpenRouter is unavailable
 
 Check:
 
 - Internet connectivity.
 - API key validity.
-- OpenRouter account credits and model availability.
-- API key file permissions.
+- Account credits.
+- Model availability.
+- Private key file permissions.
 
-Automatic mode should attempt the local Qwen fallback when an online request fails.
+Local Qwen can provide an alternative when configured correctly.
 
-🚀 Future improvements
+### Cactus is unavailable
 
-Potential future enhancements include:
+Cactus is optional. Check its installation and service separately if you use features that depend on it.
+
+## 9. Privacy and security
+
+Ergo may store private conversations and application data locally.
+
+Never publish:
+
+- API keys or credentials.
+- SQLite databases containing personal information.
+- Private backups.
+- Downloaded model files unless explicitly intended.
+- Device-specific configuration.
+- Temporary logs containing private information.
+
+Review `.gitignore` and inspect Git status before publishing changes.
+
+## 10. Future development
+
+Potential improvements include:
 
 - Native Android APK.
-- Improved voice input and spoken responses.
-- More local AI models.
+- Better voice input and spoken responses.
+- Additional local language models.
 - Document and file understanding.
-- Better conversation management.
+- Improved conversation management.
 - Advanced shopping-list features.
+- Optional local image-generation integration.
 
-👨‍💻 Repository
+## 11. Repository
 
 GitHub: https://github.com/GAP2883/Chat
 
-Project directory: "Ergo-Local-AI"
+Project directory: `Ergo-Local-AI`
 
-📜 Disclaimer
+## 12. Disclaimer
 
-Ergo is an independent personal AI assistant project. OpenRouter, Qwen, llama.cpp and Cactus are separate technologies and retain their respective licenses and terms of use.
+Ergo is an independent personal AI assistant project.
 
+OpenRouter, Qwen, llama.cpp and Cactus are separate technologies and retain their respective licenses and terms of use.
+
+Users are responsible for obtaining and using external models, software and credentials in accordance with their applicable licenses and terms.

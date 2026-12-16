@@ -1,0 +1,137 @@
+#!/data/data/com.termux/files/usr/bin/bash
+
+set -Eeuo pipefail
+
+APP_DIR="$HOME/cactus-android/webapp"
+MODEL="$HOME/cactus-android/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+LOG_DIR="$HOME/cactus-android/logs"
+
+QWEN_PID="$LOG_DIR/qwen-server.pid"
+ERGO_PID="$LOG_DIR/ergo.pid"
+
+mkdir -p "$LOG_DIR"
+
+fail() {
+    echo "ERROR: $1" >&2
+    exit 1
+}
+
+port_ready() {
+    curl -fsS --max-time 2 "$1" >/dev/null 2>&1
+}
+
+pid_matches() {
+    local pid="$1"
+    local expected="$2"
+
+    [ -n "$pid" ] || return 1
+    [ -r "/proc/$pid/cmdline" ] || return 1
+
+    tr '\000' '\n' < "/proc/$pid/cmdline" | grep -Fxq -- "$expected"
+}
+
+wait_for_service() {
+    local url="$1"
+    local attempts="$2"
+
+    for ((i=1; i<=attempts; i++)); do
+        if port_ready "$url"; then
+            return 0
+        fi
+        sleep 2
+    done
+
+    return 1
+}
+
+echo "========== STARTING ERGO =========="
+
+[ -d "$APP_DIR" ] || fail "Ergo application directory is missing."
+[ -f "$APP_DIR/server_v5.py" ] || fail "server_v5.py is missing."
+[ -f "$APP_DIR/needle_actions.py" ] || fail "needle_actions.py is missing."
+command -v curl >/dev/null 2>&1 || fail "curl is required."
+command -v python >/dev/null 2>&1 || fail "Python is required."
+
+echo
+echo "========== QWEN OFFLINE AI =========="
+
+if port_ready "http://127.0.0.1:8081/health"; then
+    echo "Qwen is already responding. No duplicate will be started."
+else
+    if [ -f "$QWEN_PID" ]; then
+        old_pid="$(cat "$QWEN_PID" 2>/dev/null || true)"
+        if pid_matches "$old_pid" "$PREFIX/bin/llama-server"; then
+            echo "Qwen process exists; waiting for readiness."
+        else
+            rm -f "$QWEN_PID"
+        fi
+    fi
+
+    if ! port_ready "http://127.0.0.1:8081/health"; then
+        [ -x "$PREFIX/bin/llama-server" ] || fail "llama-server is not installed."
+        [ -f "$MODEL" ] || fail "Qwen model is missing: $MODEL"
+
+        if [ -f "$QWEN_PID" ]; then
+            old_pid="$(cat "$QWEN_PID" 2>/dev/null || true)"
+            pid_matches "$old_pid" "$PREFIX/bin/llama-server" ||
+                fail "Qwen PID file is occupied by an unexpected process."
+        else
+            nohup "$PREFIX/bin/llama-server" \
+                -m "$MODEL" \
+                --host 127.0.0.1 \
+                --port 8081 \
+                -t 2 \
+                -c 1024 \
+                > "$LOG_DIR/qwen-server.log" 2>&1 &
+
+            echo "$!" > "$QWEN_PID"
+            echo "Qwen startup requested."
+        fi
+
+        wait_for_service "http://127.0.0.1:8081/health" 45 ||
+            fail "Qwen did not become ready. Check $LOG_DIR/qwen-server.log"
+    fi
+fi
+
+echo "Qwen: READY"
+
+echo
+echo "========== ERGO WEB BACKEND =========="
+
+if port_ready "http://127.0.0.1:8000/"; then
+    echo "Ergo is already responding. No duplicate will be started."
+else
+    if [ -f "$ERGO_PID" ]; then
+        old_pid="$(cat "$ERGO_PID" 2>/dev/null || true)"
+        if pid_matches "$old_pid" "$APP_DIR/server_v5.py"; then
+            echo "Ergo process exists; waiting for readiness."
+        else
+            rm -f "$ERGO_PID"
+        fi
+    fi
+
+    if ! port_ready "http://127.0.0.1:8000/"; then
+        if [ -f "$ERGO_PID" ]; then
+            old_pid="$(cat "$ERGO_PID" 2>/dev/null || true)"
+            pid_matches "$old_pid" "$APP_DIR/server_v5.py" ||
+                fail "Ergo PID file is occupied by an unexpected process."
+        else
+            cd "$APP_DIR"
+
+            nohup python "$APP_DIR/server_v5.py" \
+                > "$LOG_DIR/ergo.log" 2>&1 &
+
+            echo "$!" > "$ERGO_PID"
+            echo "Ergo startup requested."
+        fi
+
+        wait_for_service "http://127.0.0.1:8000/" 20 ||
+            fail "Ergo did not become ready. Check $LOG_DIR/ergo.log"
+    fi
+fi
+
+echo "Ergo: READY"
+
+echo
+echo "SUCCESS: Both services are ready."
+echo "Open http://127.0.0.1:8000"

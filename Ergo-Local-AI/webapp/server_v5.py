@@ -3,7 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 import threading, uuid, base64
 from urllib.parse import urlparse, parse_qs
 from urllib.request import Request, urlopen
-import json, sqlite3, os, re, html
+import json, sqlite3, os, re, html, socket
+from needle_actions import detect_action
 
 DB=os.path.expanduser("~/cactus-android/webapp/assistant.db")
 QWEN="http://127.0.0.1:8081"
@@ -54,6 +55,31 @@ def history(cid):
 def shopping_items():
     with db() as c:
         return [dict(x) for x in c.execute("SELECT * FROM shopping ORDER BY id").fetchall()]
+
+def add_shopping_item(item, quantity, unit):
+    with db() as c:
+        row = c.execute(
+            "SELECT quantity,unit FROM shopping WHERE item=?",
+            (item,)
+        ).fetchone()
+        if row:
+            if row["unit"] != unit:
+                raise ValueError(
+                    "This item already exists with unit " + row["unit"]
+                    + ". Please use the same unit."
+                )
+            quantity = float(row["quantity"]) + quantity
+            c.execute(
+                "UPDATE shopping SET quantity=? WHERE item=?",
+                (quantity, item)
+            )
+        else:
+            c.execute(
+                "INSERT INTO shopping(item,quantity,unit) VALUES(?,?,?)",
+                (item, quantity, unit)
+            )
+    return {"item": item, "quantity": quantity, "unit": unit}
+
 
 def save(cid,role,content):
     with db() as c:
@@ -110,47 +136,6 @@ def openrouter_reply(cid):
         data=json.loads(r.read())
     return data["choices"][0]["message"]["content"].strip()
 
-def is_shopping_request(m):
-    return any(x in m.lower() for x in ["shopping list","add to my list","add to list","grocery list","groceries","buy list"])
-
-def cactus_shopping(message):
-    result=cactus_post("/complete",{"input":message})
-    summaries=[]
-    for step in range(5):
-        if result.get("type")=="error":
-            raise Exception(result.get("error","Cactus error"))
-        calls=result.get("function_calls",[])
-        if not calls: break
-        results=[]
-        for call in calls:
-            if call.get("name")!="add_shopping_item":
-                results.append({"success":False,"error":"Unknown tool"})
-                continue
-            a=call.get("arguments",{})
-            item=str(a.get("item","")).strip()
-            qty=float(a.get("quantity",1))
-            unit=str(a.get("unit","pieces")).strip()
-            if not item or qty<=0 or unit not in ["kg","grams","litres","ml","pieces"]:
-                results.append({"success":False,"error":"Invalid item"})
-                continue
-            low=item.lower()
-            msg=message.lower()
-            if any(x in low for x in ["banana","apple","orange","egg","bread"]):
-                unit="kg" if "kg" in msg else "grams" if "gram" in msg else "pieces"
-            elif "milk" in low:
-                if "ml" in msg: unit="ml"
-                elif "litre" in msg or "liter" in msg: unit="litres"
-            with db() as c:
-                c.execute("""INSERT INTO shopping(item,quantity,unit) VALUES(?,?,?)
-                ON CONFLICT(item) DO UPDATE SET quantity=excluded.quantity,unit=excluded.unit""",(item,qty,unit))
-            summaries.append(f"Added {qty:g} {unit} {item} to your shopping list.")
-            results.append({"success":True,"added":{"item":item,"quantity":qty,"unit":unit}})
-        result=cactus_post("/complete",{"input":json.dumps(results)})
-    else:
-        raise Exception("Maximum tool steps reached")
-    return "\n".join(summaries) if summaries else "I couldn't identify a shopping item. Please try again."
-
-
 def process(cid,message,mode="auto"):
     message=message.strip()
     if not message:
@@ -160,10 +145,34 @@ def process(cid,message,mode="auto"):
 
     save(cid,"user",message)
 
-    if is_shopping_request(message):
-        answer=cactus_shopping(message)
-        provider="Cactus · Offline"
-    elif mode=="offline":
+    # Contact Needle only for explicit shopping-list requests.
+    action = None
+    shopping_request = (
+        re.search(r"\b(shopping list|grocery list)\b", message, re.I)
+        and re.search(r"\b(add|put|include|save)\b", message, re.I)
+    )
+
+    if shopping_request:
+        try:
+            with socket.create_connection(("127.0.0.1", 8080), timeout=0.5):
+                action = detect_action(message)
+        except Exception as e:
+            print("Needle unavailable; use the Shopping List screen:", e)
+
+    if action:
+        saved = add_shopping_item(
+            action["item"], action["quantity"], action["unit"]
+        )
+        answer = (
+            "Added to your shopping list: "
+            + saved["item"] + " — "
+            + str(saved["quantity"]) + " "
+            + saved["unit"] + "."
+        )
+        save(cid,"assistant",answer)
+        return {"message":answer,"provider":"Needle · Local action"}
+
+    if mode=="offline":
         answer=qwen_reply(cid)
         provider="Qwen · Offline"
     elif mode=="online":
@@ -183,7 +192,6 @@ def process(cid,message,mode="auto"):
     save(cid,"assistant",answer)
     return {
         "message":answer,
-        "shopping_list":shopping_items(),
         "provider":provider
     }
 
@@ -198,7 +206,13 @@ nav{display:flex;gap:8px;padding:10px;max-width:850px;margin:auto}
 select{background:#26364c;color:white;border:1px solid #52647b;border-radius:9px;padding:9px;font-size:14px}button{border:0;border-radius:10px;padding:11px 14px;background:#347fc2;color:white;font-size:14px}
 nav button{flex:1;background:#26364c}nav button.active{background:#347fc2}
 main{max-width:850px;margin:auto;padding:10px}
-#chatScreen,#shopScreen,#imageScreen{display:none}#chatScreen.active,#shopScreen.active,#imageScreen.active{display:block}
+#chatScreen,#imageScreen,#shoppingScreen{display:none}#chatScreen.active,#imageScreen.active,#shoppingScreen.active{display:block}
+.shopping-row{display:flex;align-items:center;gap:7px;background:#263448;padding:10px;border-radius:10px;margin:8px 0;flex-wrap:wrap}
+.shopping-row span{flex:1;min-width:110px;overflow-wrap:anywhere}
+.shopping-row button{padding:9px 11px}
+#shoppingForm{display:flex;flex-wrap:wrap;margin:10px 0}
+#shoppingForm input{min-width:100px}
+#shoppingStatus{white-space:pre-wrap}
 #imagePreview{max-width:100%;border-radius:12px;margin-top:12px}#imageStatus{white-space:pre-wrap}
 #chat{height:48vh;min-height:230px;overflow:auto;padding:8px}
 .msg{padding:13px;margin:10px 0;border-radius:15px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
@@ -220,7 +234,7 @@ input{min-width:0;flex:1;padding:13px;border:0;border-radius:10px;font-size:16px
 <option value="offline">Offline</option>
 </select></header>
 <div id="status">● Local AI connected</div>
-<nav><button id="chatTab" class="active">💬 Chat</button><button id="shopTab">🛒 Shopping list</button><button id="imageTab">🎨 Create Image</button></nav>
+<nav><button id="chatTab" class="active">💬 Chat</button><button id="imageTab">🎨 Create Image</button><button id="shoppingTab">🛒 Shopping List</button></nav>
 <main>
 <section id="chatScreen" class="active">
 <div class="panel"><div style="display:flex;justify-content:space-between;align-items:center">
@@ -229,23 +243,40 @@ input{min-width:0;flex:1;padding:13px;border:0;border-radius:10px;font-size:16px
 <form id="form"><input id="message" placeholder="Ask anything..." autocomplete="off" required><button id="send">Send</button></form>
 <div class="tools"><button id="mic">🎤 Voice input</button><button id="deleteChat">Delete this chat</button></div>
 </section>
-<section id="shopScreen">
-<div class="panel"><h3>🛒 Saved Shopping List</h3><div id="items">Loading...</div><p class="muted">Your list is saved on this phone.</p></div>
-</section>
 <section id="imageScreen">
 <div class="panel">
 <h3>🎨 AI Image Generator</h3>
-<p class="muted">Online AI generation with offline fallback.</p>
+<p class="muted">Cloudflare online generation with offline fallback.</p>
 <label for="imageMode">Generation mode</label>
 <select id="imageMode" style="width:100%;padding:12px;border-radius:10px;font-size:16px;margin:6px 0 12px">
 <option value="auto" selected>Auto — Online first, offline fallback</option>
-<option value="online">Online — OpenRouter</option>
+<option value="online">Online — Cloudflare FLUX.1 Schnell</option>
 <option value="offline">Offline — Stable Diffusion</option>
 </select>
 <textarea id="imagePrompt" rows="4" style="width:100%;padding:12px;border-radius:10px;font-size:16px" placeholder="Describe the image you want..."></textarea>
 <button id="generateImage" style="width:100%;margin-top:10px">Generate Image</button>
 <p id="imageStatus" class="muted">Ready. Image generation may take several minutes.</p>
 <img id="imagePreview" style="display:none" alt="Generated image">
+</div>
+</section>
+<section id="shoppingScreen">
+<div class="panel">
+<h3>🛒 My Shopping List</h3>
+<p class="muted">Add items here or ask your local assistant to add them in Chat.</p>
+<form id="shoppingForm">
+<input id="shoppingItem" placeholder="Item name" maxlength="80" required>
+<input id="shoppingQuantity" type="number" min="0.001" max="100000" step="any" value="1" required>
+<select id="shoppingUnit">
+<option value="pieces">Pieces</option>
+<option value="kg">Kg</option>
+<option value="grams">Grams</option>
+<option value="litres">Litres</option>
+<option value="ml">Millilitres</option>
+</select>
+<button type="submit">＋ Add</button>
+</form>
+<p id="shoppingStatus" class="muted">Your shopping list</p>
+<div id="shoppingItems"></div>
 </div>
 </section>
 <p class="muted" style="text-align:center">Private local assistant · Qwen + Cactus</p>
@@ -288,14 +319,80 @@ async function deleteChat(id){
  let d=await api('/api/delete-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
  cid=d.id;await openChat(cid);
 }
-async function refreshList(){
- let d=await api('/api/list');$('items').textContent='';
- if(!d.items.length){$('items').textContent='Your shopping list is empty.';return}
- d.items.forEach(x=>{let p=document.createElement('div');p.textContent='• '+x.quantity+' '+x.unit+' '+x.item;$('items').append(p)});
+function showScreen(name){
+ ['chat','image','shopping'].forEach(x=>{
+  $(x+'Screen').classList.toggle('active',x===name);
+  $(x+'Tab').classList.toggle('active',x===name);
+ });
+ if(name==='shopping')loadShopping();
 }
-$('chatTab').onclick=()=>{ $('chatScreen').classList.add('active');$('shopScreen').classList.remove('active');$('chatTab').classList.add('active');$('shopTab').classList.remove('active')};
-$('shopTab').onclick=()=>{ $('shopScreen').classList.add('active');$('chatScreen').classList.remove('active');$('imageScreen').classList.remove('active');$('shopTab').classList.add('active');$('chatTab').classList.remove('active');$('imageTab').classList.remove('active');refreshList()};
-$('imageTab').onclick=()=>{ $('imageScreen').classList.add('active');$('chatScreen').classList.remove('active');$('shopScreen').classList.remove('active');$('imageTab').classList.add('active');$('chatTab').classList.remove('active');$('shopTab').classList.remove('active')};
+$('chatTab').onclick=()=>showScreen('chat');
+$('imageTab').onclick=()=>showScreen('image');
+$('shoppingTab').onclick=()=>showScreen('shopping');
+
+async function loadShopping(){
+ try{
+  const d=await api('/api/shopping');
+  const list=$('shoppingItems');
+  list.textContent='';
+  if(!d.items.length){
+   list.textContent='Your shopping list is empty.';
+   $('shoppingStatus').textContent='No items yet.';
+   return;
+  }
+  $('shoppingStatus').textContent=d.items.length+' item(s) in your list.';
+  d.items.forEach(item=>{
+   const row=document.createElement('div');
+   row.className='shopping-row';
+   const name=document.createElement('span');
+   name.textContent=item.item+' — '+item.quantity+' '+item.unit;
+   const edit=document.createElement('button');
+   edit.textContent='Edit';
+   edit.onclick=async()=>{
+    const quantity=prompt('Enter new quantity:',item.quantity);
+    if(quantity===null)return;
+    const unit=prompt('Enter unit (pieces, kg, grams, litres, ml):',item.unit);
+    if(unit===null)return;
+    try{
+     await api('/api/shopping-update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,quantity:Number(quantity),unit:unit.trim().toLowerCase()})});
+     loadShopping();
+    }catch(e){alert(e.message)}
+   };
+   const del=document.createElement('button');
+   del.textContent='Delete';
+   del.onclick=async()=>{
+    if(!confirm('Remove '+item.item+' from your shopping list?'))return;
+    try{
+     await api('/api/shopping-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id})});
+     loadShopping();
+    }catch(e){alert(e.message)}
+   };
+   row.append(name,edit,del);
+   list.append(row);
+  });
+ }catch(e){
+  $('shoppingStatus').textContent='Could not load shopping list: '+e.message;
+ }
+}
+$('shoppingForm').onsubmit=async e=>{
+ e.preventDefault();
+ const item=$('shoppingItem').value.trim();
+ const quantity=Number($('shoppingQuantity').value);
+ const unit=$('shoppingUnit').value;
+ if(!item||!Number.isFinite(quantity)||quantity<=0){
+  $('shoppingStatus').textContent='Enter a valid item and quantity.';
+  return;
+ }
+ try{
+  await api('/api/shopping-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item,quantity,unit})});
+  $('shoppingItem').value='';
+  $('shoppingQuantity').value='1';
+  $('shoppingStatus').textContent='Item added successfully.';
+  await loadShopping();
+ }catch(e){
+  $('shoppingStatus').textContent='Could not add item: '+e.message;
+ }
+};
 async function checkImageJob(id){
  const d=await api('/api/image-job?id='+encodeURIComponent(id));
  if(d.status==='complete'){
@@ -328,7 +425,7 @@ $('deleteChat').onclick=()=>deleteChat(cid);
 $('form').onsubmit=async e=>{
  e.preventDefault();let message=$('message').value.trim();if(!message)return;
  bubble(message,'user');$('message').value='';$('send').disabled=true;$('status').textContent='● Thinking...';
- try{let d=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input:message,conversation_id:cid,mode:$("mode").value})});bubble(d.message,'ai');$('status').textContent='● '+(d.provider||'Ready');await refreshList();await loadChats()}
+ try{let d=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input:message,conversation_id:cid,mode:$("mode").value})});bubble(d.message,'ai');$('status').textContent='● '+(d.provider||'Ready');await loadChats()}
  catch(err){bubble('Error: '+err.message,'ai');$('status').textContent='● Error';$('status').classList.add('error')}
  finally{$('send').disabled=false;$('message').focus()}
 };
@@ -339,7 +436,7 @@ if(SR){let rec=new SR();rec.lang='en-IN';rec.interimResults=false;
  rec.onend=()=>$('mic').textContent='🎤 Voice input';
  rec.onerror=()=>{ $('mic').textContent='🎤 Voice input';alert('Voice recognition unavailable. Check microphone permission and speech service.')};
 }else $('mic').onclick=()=>alert('Speech recognition is not supported by this browser.');
-(async()=>{try{let d=await api('/api/conversations');if(d.conversations.length)cid=d.conversations[0].id;else await newChat();await openChat(cid);await refreshList()}catch(e){$('status').textContent='● '+e.message}})();
+(async()=>{try{let d=await api('/api/conversations');if(d.conversations.length)cid=d.conversations[0].id;else await newChat();await openChat(cid)}catch(e){$('status').textContent='● '+e.message}})();
 </script></body></html>"""
 
 
@@ -350,8 +447,9 @@ IMAGE_LOCK=threading.Lock()
 IMAGE_POOL=ThreadPoolExecutor(max_workers=1)
 
 
-OPENROUTER_IMAGE_API="https://openrouter.ai/api/v1/images"
-OPENROUTER_IMAGE_MODEL=os.environ.get("OPENROUTER_IMAGE_MODEL","google/gemini-nano-banana-3")
+CLOUDFLARE_ACCOUNT_FILE=os.path.expanduser("~/.config/local-ai-assistant/cloudflare_account_id")
+CLOUDFLARE_TOKEN_FILE=os.path.expanduser("~/.config/local-ai-assistant/cloudflare_token")
+CLOUDFLARE_IMAGE_API="https://api.cloudflare.com/client/v4/accounts/{}/ai/run/@cf/black-forest-labs/flux-1-schnell"
 
 def save_generated_image(job_id,raw,media_type,provider,cost=None):
     extensions={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}
@@ -368,16 +466,22 @@ def save_generated_image(job_id,raw,media_type,provider,cost=None):
         IMAGE_JOBS[job_id]=result
 
 def generate_online_image(job_id,prompt):
-    if not os.path.isfile(KEY_FILE) or not os.path.getsize(KEY_FILE):
-        raise Exception("OpenRouter key is unavailable")
-    with open(KEY_FILE) as f:
-        key=f.read().strip()
-    if not key:
-        raise Exception("OpenRouter key is empty")
-    payload={"model":OPENROUTER_IMAGE_MODEL,"prompt":prompt,
-             "resolution":"1K","aspect_ratio":"1:1","response_format":"b64_json"}
-    req=Request(OPENROUTER_IMAGE_API,data=json.dumps(payload).encode(),
-                headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
+    for path in (CLOUDFLARE_ACCOUNT_FILE,CLOUDFLARE_TOKEN_FILE):
+        if not os.path.isfile(path) or not os.path.getsize(path):
+            raise Exception("Cloudflare credential file is missing: "+os.path.basename(path))
+    with open(CLOUDFLARE_ACCOUNT_FILE) as f:
+        account_id=f.read().strip()
+    with open(CLOUDFLARE_TOKEN_FILE) as f:
+        token=f.read().strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{32}",account_id):
+        raise Exception("Cloudflare Account ID is invalid")
+    if not token:
+        raise Exception("Cloudflare API token is empty")
+    payload={"prompt":prompt,"steps":4}
+    req=Request(CLOUDFLARE_IMAGE_API.format(account_id),
+                data=json.dumps(payload).encode(),
+                headers={"Authorization":"Bearer "+token,
+                         "Content-Type":"application/json"})
     try:
         with urlopen(req,timeout=300) as response:
             data=json.loads(response.read())
@@ -386,21 +490,16 @@ def generate_online_image(job_id,prompt):
         if hasattr(e,"read"):
             try: detail=e.read().decode("utf-8","replace")[:1000]
             except Exception: pass
-        raise Exception("OpenRouter request failed: "+(detail or str(e)))
-    images=data.get("data") or []
-    if not images:
-        raise Exception("OpenRouter returned no image")
-    item=images[0]
-    if item.get("b64_json"):
-        raw=base64.b64decode(item["b64_json"],validate=True)
-    elif item.get("url"):
-        with urlopen(item["url"],timeout=120) as response:
-            raw=response.read()
-    else:
-        raise Exception("OpenRouter returned no image data")
-    cost=(data.get("usage") or {}).get("cost")
-    save_generated_image(job_id,raw,item.get("media_type") or "image/png",
-                         "OpenRouter: "+OPENROUTER_IMAGE_MODEL,cost)
+        raise Exception("Cloudflare image request failed: "+(detail or str(e)))
+    if not data.get("success",True):
+        raise Exception("Cloudflare error: "+str(data.get("errors",[]))[:800])
+    image_data=(data.get("result") or {}).get("image")
+    if not image_data:
+        raise Exception("Cloudflare returned no image data")
+    if image_data.startswith("data:") and "," in image_data:
+        image_data=image_data.split(",",1)[1]
+    raw=base64.b64decode(image_data,validate=True)
+    save_generated_image(job_id,raw,"image/jpeg","Cloudflare FLUX.1 Schnell")
 
 def generate_offline_image(job_id,prompt):
     payload={"prompt":prompt,"negative_prompt":"blurry, low quality, distorted architecture, malformed building, extra buildings, unwanted objects, text, watermark, cropped temple, cartoon, oversaturated","width":384,"height":384,"steps":15,"cfg_scale":7.0,"batch_size":1,"seed":-1}
@@ -419,7 +518,7 @@ def generate_image_job(job_id,prompt,mode):
         if mode in ("auto","online"):
             try:
                 with IMAGE_LOCK:
-                    IMAGE_JOBS[job_id]={"status":"generating","provider":"OpenRouter"}
+                    IMAGE_JOBS[job_id]={"status":"generating","provider":"Cloudflare FLUX.1 Schnell"}
                 generate_online_image(job_id,prompt)
                 return
             except Exception as e:
@@ -455,7 +554,19 @@ class Handler(BaseHTTPRequestHandler):
             b=PAGE.encode();self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
         elif self.path=="/api/status":
-            self.send_json({"openrouter_key":os.path.isfile(KEY_FILE) and os.path.getsize(KEY_FILE)>0,"qwen":"local","cactus":"local"})
+            def service_running(port):
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                        return True
+                except OSError:
+                    return False
+
+            self.send_json({
+                "openrouter_key": os.path.isfile(KEY_FILE) and os.path.getsize(KEY_FILE) > 0,
+                "qwen": service_running(8081),
+                "cactus": service_running(8080),
+                "image_server": service_running(8090)
+            })
         elif self.path.startswith("/api/image-job"):
             q=parse_qs(urlparse(self.path).query)
             jid=q.get("id",[""])[0]
@@ -476,7 +587,8 @@ class Handler(BaseHTTPRequestHandler):
             with open(path,"rb") as f: body=f.read()
             self.send_response(200);self.send_header("Content-Type",mime)
             self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
-        elif self.path=="/api/list":self.send_json({"items":shopping_items()})
+        elif self.path=="/api/shopping":
+            self.send_json({"items":shopping_items()})
         elif self.path=="/api/conversations":self.send_json({"conversations":conversations()})
         elif self.path.startswith("/api/history"):
             q=parse_qs(urlparse(self.path).query);cid=int(q.get("conversation_id",[0])[0])
@@ -497,6 +609,38 @@ class Handler(BaseHTTPRequestHandler):
                     if row:newid=row["id"]
                     else:newid=c.execute("INSERT INTO conversations(title) VALUES('New Chat')").lastrowid
                 self.send_json({"id":newid})
+            elif self.path=="/api/shopping-add":
+                data=self.body()
+                item=str(data.get("item","")).strip()
+                quantity=data.get("quantity")
+                unit=str(data.get("unit","")).lower().strip()
+                allowed={"kg","grams","litres","ml","pieces"}
+                if not item or len(item)>80: raise ValueError("Enter an item name up to 80 characters")
+                if isinstance(quantity,bool) or not isinstance(quantity,(int,float)) or quantity<=0 or quantity>100000: raise ValueError("Enter a valid positive quantity")
+                if unit not in allowed: raise ValueError("Invalid unit")
+                add_shopping_item(item,float(quantity),unit)
+                self.send_json({"items":shopping_items(),"message":"Item saved"})
+            elif self.path=="/api/shopping-update":
+                data=self.body()
+                item_id=data.get("id")
+                quantity=data.get("quantity")
+                unit=str(data.get("unit","")).lower().strip()
+                allowed={"kg","grams","litres","ml","pieces"}
+                if isinstance(item_id,bool) or not isinstance(item_id,int) or item_id<=0: raise ValueError("Invalid item ID")
+                if isinstance(quantity,bool) or not isinstance(quantity,(int,float)) or quantity<=0 or quantity>100000: raise ValueError("Enter a valid positive quantity")
+                if unit not in allowed: raise ValueError("Invalid unit")
+                with db() as c:
+                    cur=c.execute("UPDATE shopping SET quantity=?,unit=? WHERE id=?",(float(quantity),unit,item_id))
+                    if cur.rowcount==0: raise ValueError("Shopping item not found")
+                self.send_json({"items":shopping_items(),"message":"Item updated"})
+            elif self.path=="/api/shopping-delete":
+                data=self.body()
+                item_id=data.get("id")
+                if isinstance(item_id,bool) or not isinstance(item_id,int) or item_id<=0: raise ValueError("Invalid item ID")
+                with db() as c:
+                    cur=c.execute("DELETE FROM shopping WHERE id=?",(item_id,))
+                    if cur.rowcount==0: raise ValueError("Shopping item not found")
+                self.send_json({"items":shopping_items(),"message":"Item deleted"})
             elif self.path=="/api/generate-image":
                 data=self.body()
                 prompt=str(data.get("prompt","")).strip()
@@ -519,7 +663,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:self.send_json({"error":str(e)})
     def log_message(self,fmt,*args):print(fmt%args)
 
-initialize()
-print("My Local AI v3: http://127.0.0.1:8000")
-print("Qwen: 8081 | Cactus: 8080")
-ThreadingHTTPServer(("127.0.0.1",8000),Handler).serve_forever()
+if __name__ == "__main__":
+    initialize()
+    print("My Local AI v3: http://127.0.0.1:8000")
+    print("Qwen: 8081 | Cactus: 8080")
+    ThreadingHTTPServer(("127.0.0.1",8000),Handler).serve_forever()

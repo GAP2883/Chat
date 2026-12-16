@@ -1,0 +1,37 @@
+#!/data/data/com.termux/files/usr/bin/bash
+
+APP_DIR="$HOME/cactus-android/webapp"
+LOG_DIR="$HOME/cactus-android/logs"
+KEY_FILE="$HOME/.config/local-ai-assistant/openrouter.key"
+
+check_url() {
+    curl -fsS --max-time 2 "$1" >/dev/null 2>&1
+}
+
+show_status() {
+    local name="$1"
+    local url="$2"
+
+    if check_url "$url"; then
+        printf '%-24s %s\n' "$name" "RUNNING"
+    else
+        printf '%-24s %s\n' "$name" "NOT RESPONDING"
+    fi
+}
+
+echo "========== ERGO STATUS =========="
+show_status "Ergo web interface:" "http://127.0.0.1:8000/"
+show_status "Qwen offline AI:" "http://127.0.0.1:8081/health"
+show_status "Cactus shopping engine:" "http://127.0.0.1:8080/health"
+show_status "Image generation engine:" "http://127.0.0.1:8090/"
+
+if [ -s "$KEY_FILE" ]; then
+    echo "OpenRouter key:         CONFIGURED"
+else
+    echo "OpenRouter key:         NOT CONFIGURED"
+fi
+
+echo
+echo "Ergo URL: http://127.0.0.1:8000"
+echo "Application: $APP_DIR"
+echo "Logs: $LOG_DIR"
