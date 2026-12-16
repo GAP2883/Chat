@@ -203,11 +203,37 @@ Its executable and Needle model must be installed separately before using featur
 
 Cactus service port: `8080`.
 
-### Image generation
+### Image generation (optional)
 
-Image-generation integrations may require separate credentials, models or engines.
+Ergo can use a local Stable Diffusion engine for image generation.
 
-They are not part of the basic Ergo installation and should be configured independently.
+The installer does not download or bundle the Stable Diffusion engine or its model.
+Install them separately at these locations:
+
+- Engine: `~/cactus-android/image-engine/build-installer-test3/bin/sd-server`
+- Model: `~/cactus-android/models/image/stable-diffusion-v1-5-Q4_0.gguf`
+- Service port: `8090`
+
+When both the executable and model are present, `ergo-start` attempts to start
+Stable Diffusion along with the Qwen AI and Ergo backend. If either file is
+missing, image generation is skipped; the other services can still run.
+
+### Managing services
+
+Run these commands in Termux:
+
+- `ergo-start` — start Qwen, Ergo and optional Stable Diffusion.
+- `ergo-status` — check service availability and optional image-engine files.
+- `ergo-stop` — stop services managed by the Ergo scripts.
+
+Service addresses:
+
+- Ergo web interface: `http://127.0.0.1:8000`
+- Qwen offline AI: `http://127.0.0.1:8081`
+- Stable Diffusion: `http://127.0.0.1:8090`
+
+The Cactus shopping engine on port `8080` is separate and must be installed
+and configured independently.
 
 ### OpenRouter
 

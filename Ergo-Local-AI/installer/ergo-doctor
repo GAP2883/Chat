@@ -2,6 +2,8 @@
 
 APP="$HOME/cactus-android/webapp"
 MODEL="$HOME/cactus-android/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+SD_BIN="$HOME/cactus-android/image-engine/build-installer-test3/bin/sd-server"
+SD_MODEL="$HOME/cactus-android/models/image/stable-diffusion-v1-5-Q4_0.gguf"
 DB="$APP/assistant.db"
 KEY="$HOME/.config/local-ai-assistant/openrouter.key"
 
@@ -10,6 +12,22 @@ check_file() {
         echo "PASS: $2"
     else
         echo "MISSING: $2"
+    fi
+}
+
+check_optional_file() {
+    if [ -f "$1" ]; then
+        echo "PASS: $2"
+    else
+        echo "OPTIONAL: $2 not installed"
+    fi
+}
+
+check_executable() {
+    if [ -x "$1" ]; then
+        echo "PASS: $2"
+    else
+        echo "OPTIONAL: $2 not installed or not executable"
     fi
 }
 
@@ -38,7 +56,9 @@ check_file "$APP/needle_actions.py" "Shopping action module"
 check_file "$HOME/cactus-android/tools.json" "Tool definitions"
 check_file "$DB" "SQLite database"
 check_file "$MODEL" "Qwen model"
-check_file "$KEY" "OpenRouter key"
+check_optional_file "$KEY" "OpenRouter key"
+check_executable "$SD_BIN" "Stable Diffusion executable"
+check_optional_file "$SD_MODEL" "Stable Diffusion model"
 
 echo
 echo "========== PYTHON VALIDATION =========="

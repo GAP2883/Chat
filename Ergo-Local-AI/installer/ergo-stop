@@ -1,44 +1,37 @@
 #!/data/data/com.termux/files/usr/bin/bash
-
 set -u
 
-LOG_DIR="$HOME/cactus-android/logs"
-ERGO_PID="$LOG_DIR/ergo.pid"
-QWEN_PID="$LOG_DIR/qwen-server.pid"
+ROOT="$HOME/cactus-android"
+LOG_DIR="$ROOT/logs"
 
 stop_service() {
-    local name="$1"
-    local pidfile="$2"
-    local expected="$3"
-    local pid
-    local cmd
+    local name="$1" pidfile="$2" expected="$3"
+    local pid cmd
 
     echo
     echo "Checking $name..."
 
     if [ ! -f "$pidfile" ]; then
-        echo "$name: No PID file; nothing to stop."
+        echo "$name: No managed PID file; leaving untouched."
         return 0
     fi
 
     pid="$(cat "$pidfile" 2>/dev/null || true)"
-
     case "$pid" in
         ''|*[!0-9]*)
-            echo "WARNING: Invalid PID file. Removing it."
+            echo "WARNING: Invalid PID file; removing it."
             rm -f "$pidfile"
             return 0
             ;;
     esac
 
     if [ ! -r "/proc/$pid/cmdline" ]; then
-        echo "$name: Process is not running. Removing stale PID file."
+        echo "$name: Not running; removing stale PID file."
         rm -f "$pidfile"
         return 0
     fi
 
     cmd="$(tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
-
     if ! printf '%s' "$cmd" | grep -Fq -- "$expected"; then
         echo "WARNING: PID $pid does not match $name."
         echo "Leaving that process untouched."
@@ -46,29 +39,35 @@ stop_service() {
     fi
 
     kill -TERM "$pid" 2>/dev/null || {
-        echo "WARNING: Could not signal $name."
+        echo "WARNING: Could not stop $name."
         return 1
     }
 
-    for ((i=1; i<=10; i++)); do
+    for ((i=1; i<=20; i++)); do
         if [ ! -r "/proc/$pid/cmdline" ]; then
             rm -f "$pidfile"
-            echo "$name: Stopped."
+            echo "$name: STOPPED"
             return 0
         fi
         sleep 1
     done
 
-    echo "WARNING: $name did not stop within 10 seconds."
-    echo "No force-kill will be attempted."
+    echo "WARNING: $name did not stop within 20 seconds."
+    echo "No force-kill attempted."
     return 1
 }
 
-echo "========== STOPPING ERGO =========="
+echo "========== STOPPING ERGO LOCAL AI =========="
 
-stop_service "Ergo backend" "$ERGO_PID" "$HOME/cactus-android/webapp/server_v5.py"
-stop_service "Qwen AI" "$QWEN_PID" "$PREFIX/bin/llama-server"
+stop_service "Stable Diffusion" "$LOG_DIR/sd-server.pid" \
+    "$ROOT/image-engine/build-installer-test3/bin/sd-server"
+
+stop_service "Ergo backend" "$LOG_DIR/ergo.pid" \
+    "$ROOT/webapp/server_v5.py"
+
+stop_service "Qwen AI" "$LOG_DIR/qwen-server.pid" \
+    "$PREFIX/bin/llama-server"
 
 echo
 echo "Stop command finished."
-echo "User data, databases, models and configuration were not touched."
+echo "Models, database, generated images and configuration were preserved."
